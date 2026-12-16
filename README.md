@@ -49,16 +49,16 @@ Use these calls to define and inspect table schemas in DB Service.
 session.listTables[]
 
 // Define columns
-fxquoteCols:(([name:`trddate; colType:`date]);([name:`ts; colType:`timestamp]);([name:`sym; colType:`symbol; attrMem:`grouped; attrDisk:`parted; attrOrd:`parted]);([name:`bid; colType:`float]);([name:`ask; colType:`float]))
+quoteCols:(([name:`sym; colType:`symbol; attrMem:`grouped; attrDisk:`parted; attrOrd:`parted]);([name:`time; colType:`timestamp]);([name:`bid; colType:`float]);([name:`ask; colType:`float]);([name:`bsize; colType:`long]);([name:`asize; colType:`long]);([name:`mode; colType:`char]);([name:`ex; colType:`symbol]))
 
-// Create partitioned table ('fxquote')
-session.createTable[`fxquote; ([tableType:`partitioned; prtnCol:`ts; sortColsDisk:enlist`sym; sortColsOrd:enlist`sym; columns:fxquoteCols])]
+// Create partitioned table ('quote')
+session.createTable[`quote; ([tableType:`partitioned; prtnCol:`time; sortColsDisk:enlist`sym; sortColsOrd:enlist`sym; columns:quoteCols])]
 
-// List tables ('fxquote' table returned)
+// List tables ('quote' table returned)
 session.listTables[]
 
-// Describe the 'fxquote' table
-session.describeTable["fxquote"]
+// Describe the 'quote' table
+session.describeTable["quote"]
 ```
 
 #### Importing Data
@@ -67,36 +67,37 @@ Any file you want to import must first be copied into the DB Service `imports` s
 
 ###### Import CSV
 ```q
-// Import a CSV file into the existing 'fxquote' table
-job:session.importFiles["fxquote";"fxquote.csv.gz"]
+// Import a CSV file into the existing 'quote' table
+job:session.importFiles["quote";"quote.csv.gz"]
 
 // Check the status of the above import job
-session.getImport[job`name]
+session.getImport[job`jobId]
 
-// Import a parquet file into the existing 'fxquote' table
-session.importFiles["fxquote";"fxquote.parquet"]
+// Import a parquet file into the existing 'quote' table
+session.importFiles["quote";"quote.parquet"]
 
-// Import a CSV file and create the 'instruments' table automatically if it does not exist
-job:session.importFiles["instruments";"instruments.csv";([createTable:1b])]
+// Import a CSV file and create the 'master' table automatically if it does not exist.
+// 'types' sets the column types; without it, text columns are created as strings, not symbols
+job:session.importFiles["master";"master.csv";([createTable:1b;types:"S*SSBCHF"])]
 ```
 
 
 ###### Import Kdb database
 ```q
-// Import the 'fxquote' HDB table from the root kdb+ database directory 'fxquote-hdb'
-session.importKDB"fxquote-hdb"
+// Import the 'quote' HDB table from the root kdb+ database directory 'quote-hdb'
+session.importKDB"quote-hdb"
 ```
 
 ###### Import JSON
 Import rows directly from q without file staging.
 ```q
-// Objects payload imported to 'instruments' table
-data:([]instrumentid:77 78;sym:("USDBRL";"USDKRW");category:("EM";"EM");decimals:4 2;pipdecimals:4 2);
-session.importData["instruments";data]
+// Objects payload imported to 'master' table
+data:([]sym:("TESTA";"TESTB");description:("Test ETF A";"Test ETF B");cusip:("TESTA0001";"TESTB0001");securityType:("ETF";"ETF");testFlag:11b;ex:"QP";roundLot:100 100;issueprice:25 50f);
+session.importData["master";data]
 
-// Rows payload imported to the 'fxquote' table
-data:(("2026-01-21";"2026-01-21T10:00:00.000";"EURUSD";901.2;901.3);("2026-01-21";"2026-01-21T10:00:00.000";"EURUSD";901.2;901.3));
-session.importData["fxquote";data;([columnNames:`trddate`ts`sym`bid`ask])]
+// Rows payload imported to the 'quote' table
+data:(("AAPL";"2026-01-21T10:00:00.000";255.4;255.5;60;45;"R";"Q");("AAPL";"2026-01-21T10:00:01.000";255.41;255.52;35;80;"R";"Q"));
+session.importData["quote";data;([columnNames:`sym`time`bid`ask`bsize`asize`mode`ex])]
 
 // Note: for rows payload, columnNames are required.
 ```
@@ -106,14 +107,45 @@ Run structured, SQL, or q queries against DB Service.
 
 ```q
 // Structured query
-session.querySimple["fxquote";([startTS:2026.03.02D;endTS:2026.03.03D;sortCols:enlist"ts";limit:5])]
+session.querySimple["quote";([startTS:2026.03.02D;endTS:2026.03.03D;sortCols:enlist"time";limit:5])]
 
 // SQL query
-session.querySQL"SELECT * FROM instruments WHERE category LIKE 'EM'"
+session.querySQL"SELECT * FROM master WHERE securityType LIKE 'ETF'"
 
 // qSQL query
-session.queryQ"select o:first bid,h:max bid,l:min bid,c:last bid by trddate,sym from fxquote"
+session.queryQ"select o:first bid,h:max bid,l:min bid,c:last bid by dt:time.date,sym from quote"
 ```
+
+#### User-Defined Functions (UDFs)
+`session.udf` calls any user defined function (UDF) registered on the DB Service. The first parameter is the function's REST path (string): a function registered as `.ns.fn` is served at `/api/v1/ns/fn`, so pass `ns/fn`. The optional second parameter is a dictionary of the function's arguments.
+
+> For complete UDF documentation, see [UDFs in KDB-X DB Service](https://code.kx.com/kdb-x/services/db-service/custom-code.html).
+
+```q
+// Example UDF: .fsi.getTicks
+session.udf["fsi/getTicks";([table:`quote;idList:enlist`AAPL;startTS:2026.03.02D;endTS:2026.03.03D])]
+
+// Example UDF: .fsi.getStats
+session.udf["fsi/getStats";([table:`quote;startTS:2026.03.02D;endTS:2026.03.03D;groupBy:enlist`sym;agg:([open:`first`bid;high:`max`bid;low:`min`bid;close:`last`bid]);granularity:1;granularityUnit:`day])]
+
+// Custom UDF registered as .capmkts.spreadStats
+session.udf["capmkts/spreadStats";([table:`quote;startTS:2026.03.02D;endTS:2026.03.03D])]
+```
+
+As with the query functions, the optional dictionary also accepts `assembly` and `unwrap`.
+
+#### Service Metadata
+`session.getMeta` returns the DB Service metadata as a dictionary of tables: `api` lists every callable API, including UDFs (which have `custom` set to true) with their description and parameters; `assembly`, `schema`, `dap`, `agg` and `rc` describe the assemblies, tables and processes.
+
+```q
+// Get the metadata for every assembly
+m:session.getMeta[]
+
+// List the custom APIs (UDFs) registered on the service
+select api, aggFn from m[`api] where custom
+```
+
+The optional dictionary accepts `scope` and `labels` to route the request, for example `session.getMeta[([scope:([assembly:"marketdata-emea"])])]`, and `unwrap`.
 
 #### Exporting Configuration
 Export the active assembly configuration as YAML, for single-node DB Service deployments.
@@ -129,18 +161,18 @@ session.exportAssembly[([path:"assembly.yaml"])]
 #### Deleting Tables
 
 ```q
-// List tables (expected: 'fxquote' and 'instruments')
+// List tables (expected: 'quote' and 'master')
 session.listTables[]
 ```
 
 ```q
-// Drop the 'fxquote' table
-session.dropTable["fxquote"]
+// Drop the 'quote' table
+session.dropTable["quote"]
 ```
 
 ```q
-// Drop the 'instruments' table
-session.dropTable["instruments"]
+// Drop the 'master' table
+session.dropTable["master"]
 ```
 
 ```q
