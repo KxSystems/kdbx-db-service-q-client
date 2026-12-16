@@ -1,6 +1,9 @@
+// @fileOverview q client for the DB Service API.
+// @version 1.0.0
+
 ([sync]):use`kx.kurl
 
-PREFIX:"/api/v0/"
+PREFIX:"/api/v1/"
 
 // Table containing API definitions, with the following columns:
 // - name      {symbol}              API name.
@@ -30,7 +33,9 @@ API:flip
 	(`querySimple;    `POST;   "query/simple";    `table;        0b;        ::;         1b;       0b);
 	(`querySQL;       `POST;   "query/sql";       `query;        0b;        ::;         1b;       0b);
 	(`queryQ;         `POST;   "query/q";         `query;        0b;        ::;         1b;       0b);
+	(`udf;            `POST;   "";                `name;         ::;        _[;`name];  1b;       0b);
 	(`queryPreview;   `POST;   "query/preview";   `table;        0b;        ::;         1b;       0b);
+	(`getMeta;        `POST;   "meta";            ();            0b;        ::;         1b;       0b);
 	(`exportAssembly; `GET;    "config/assembly"; ();            0b;        0b;         0b;       1b))
 
 // @desc Request handler. The first two arguments are filled by 'createSession' when it generates each API.
@@ -46,7 +51,9 @@ request:{[endpoint;api;params]
 		unwrap:$[`unwrap in key arg;arg`unwrap;1b]; / Determine if the header should be dropped (default) from the successful response
 		arg _:`unwrap]; / Drop the key that is only relevant for the client
 	str:{$[10h=t:type y;y;-11h=t;string y;typeErr[x;t;10 -11h]]}; / Returns 'y' converted to a string or throws a type error message with description 'x'
-	suffix:$[suffixFn~0b;"";"/",str["first parameter (",string[reqArgs 0],")"]suffixFn params 0]; / Generate the path suffix if applicable
+	suffix:$[suffixFn~0b;""; / Generate the path suffix if applicable
+		""~s:str[e:"first parameter (",string[reqArgs 0],")"]suffixFn params 0;'"Empty ",e;
+		$[count path;"/",;]s];
 	if[`assembly in key arg; / Move assembly specification to the suffix
 		suffix,:"?assembly=",str["'assembly'"]arg`assembly;
 		arg _:`assembly];
@@ -71,7 +78,7 @@ getArgDict:{[reqArgs;params]
 	(p;r):count each(params;reqArgs);
 	$[not p in r+0 1;'"Unexpected number of parameters (",string[p],"), must be ",string[r],$[r;" (",(", "sv string reqArgs),")";""]," + 1 optional";
 		p=r;reqArgs!params; / No optional parameter dict passed
-		0=count o:last params;reqArgs!1_params; / No values passed in the optional parameter (accept untyped empty list or dict)
+		0=count o:last params;reqArgs!-1_params; / No values passed in the optional parameter (accept untyped empty list or dict)
 		r=0;$[99h=type o;chk o;([])]; / If there are no required parameters, ignore the passed parameter unless it is a dict
 		99h<>t:type o;typeErr["optional parameter";t;99h]; / Optional parameters must be passed in a dict
 		(reqArgs!-1_params),chk o] / Combine required and optional parameters
